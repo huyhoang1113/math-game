@@ -19,6 +19,25 @@ int width = 800, height = 600;
 std::random_device rd;
 std::mt19937 gen(rd());
 
+// Hide the console window (only work for Release ofc)
+#if defined(WIN32) && !defined(_DEBUG)
+#pragma comment(linker, "/SUBSYSTEM:windows /ENTRY:mainCRTStartup")
+#endif
+
+// Charset (For root symbol and anything else 
+const char* charset = "!\"#$%&'()*+,-./"
+                      "0123456789"
+                      ":;<=>?@"
+                      "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                      "[\\]^_`"
+                      "abcdefghijklmnopqrstuvwxyz"
+                      "{|}~√"
+                      "⁰¹²³⁴⁵⁶⁷⁸⁹"
+                      "⁻";
+int count;
+int* cps = LoadCodepoints(reinterpret_cast<const char*>(charset), &count);
+
+
 typedef enum TextAlignment {
     TEXT_ALIGN_LEFT = 0,
     TEXT_ALIGN_TOP = 0,
@@ -28,11 +47,13 @@ typedef enum TextAlignment {
     TEXT_ALIGN_BOTTOM = 2
 } TextAlignment;
 
+std::string superscriptnum[10] = {"⁰", "¹", "²", "³", "⁴","⁵", "⁶", "⁷", "⁸", "⁹"};
+
 void Spawn() {
     std::uniform_int_distribution<int> posx(0, width);
     std::uniform_int_distribution<int> posy(0, height);
     posobject.push_back({posx(gen), posy(gen)});
-    std::uniform_int_distribution<int> expression(1, 5);
+    std::uniform_int_distribution<int> expression(1, 6);
     std::uniform_int_distribution<int> random(0, 1);
     int randgen = random(gen);
     int exp = expression(gen);
@@ -54,6 +75,9 @@ void Spawn() {
     case 5:
         obj = "^";
         break;
+    case 6:
+        obj = "√";
+        break;
     }
     objectspawn.push_back({obj, std::to_string(numgen(gen))});
 }
@@ -64,14 +88,13 @@ long double Calculate(std::string exp, int number, long double sum) {
     if (exp == "*") sum *= number;
     if (exp == "/") sum /= number;
     if (exp == "^") sum = pow(sum, number);
+    if (exp == "√") sum = pow(sum, 1.0/number);
     // if (std::isinf(sum)) sum = 0; // bruh nah we need to delete this because this will cause error (in game)
     if (sum == -0) sum = 0;
     return sum;
 }
 
 int main() {
-    std::cout << "starting window\n";
-
     InitWindow(width, height, "Math random");
 
     Rectangle textContainerRect = {(float)width / 2 - (float)width / 4,(float)height / 2 - (float)height / 3, (float)width / 2, (float)height * 2 / 3};
@@ -98,7 +121,22 @@ int main() {
     Texture2D trashbin = LoadTexture("trash.png");
     Font font1 = LoadFont("fonts/JetBrainsMono-ExtraBold.ttf");
     Font font2 = LoadFont("fonts/JetBrainsMono-MediumItalic.ttf");
-    Font font3 = LoadFont("fonts/JetBrainsMono-Bold.ttf");
+    Font font3 = LoadFontEx("fonts/JetBrainsMono-Bold.ttf",60,cps,count);
+
+    // Missing glyph check
+    for (int i = 0; i < count; i++) {
+        bool found = false;
+
+        for (int j = 0; j < font3.glyphCount; j++) {
+            if (font3.glyphs[j].value == cps[i]) {
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) printf("Missing: U+%04X\n", cps[i]);
+    }
+    
 
     int xcre = 0;
     int xset = 0;
@@ -135,7 +173,7 @@ int main() {
         std::uniform_int_distribution<int> direction(0, 360);
         std::uniform_int_distribution<int> textSize(30, 75);
         std::uniform_int_distribution<int> speed(2, 3);
-        std::uniform_int_distribution<int> expression(1, 5);
+        std::uniform_int_distribution<int> expression(1, 6);
         std::uniform_int_distribution<int> random(0, 1);
         int randgen = random(gen);
         int exp = expression(gen);
@@ -158,7 +196,11 @@ int main() {
         case 5:
             expressions[i] = "^";
             break;
+        case 6:
+            expressions[i] = "√";
+            break;
         }
+
 
         float x = posx(gen);
         float y = posy(gen);
@@ -168,8 +210,13 @@ int main() {
         posistionsmenu[i] = {x, y};
         directionmenu[i] = dir;
         visualdirectionmenu[i] = dir;
-        if (number < 0) clonetext[i] = expressions[i] + "(" + std::to_string(number) + ")";
-        else clonetext[i] = expressions[i] + std::to_string(number);
+        if (expressions[i] == "√") {
+            if (number < 0) clonetext[i] = "⁻" + superscriptnum[number * (-1)] + "√";
+            else clonetext[i] = superscriptnum[number] + "√";
+        } else {
+            if (number < 0) clonetext[i] = expressions[i] + "(" + std::to_string(number) + ")";
+            else clonetext[i] = expressions[i] + std::to_string(number);
+        }
         textSizemenu[i] = MeasureTextEx(font3, clonetext[i].c_str(), textsizes[i], 2);
         speeds[i] = clonespeed;
         if (randgen == 0) randomturn[i] = 0.05;
@@ -299,6 +346,8 @@ int main() {
 
         Rectangle sumrec = {(float)resulttextPos.x, (float)resulttextPos.y, (float)gametextSize.x, (float)gamefontSize};
 
+        std::vector<Rectangle> objectspawnbounds(clones);
+
         // Gameplay or Menu run
         if (startgame) {
             timer += GetFrameTime();
@@ -311,18 +360,22 @@ int main() {
                 timer = 0;
                 clones += 1;
             }
-            std::vector<Rectangle> objectspawnbounds(clones);
+            objectspawnbounds.push_back({});
             for (int i = 0; i < clones; i++) {
                 std::string spawnr;
-                if (stod(objectspawn[i][1]) < 0)
-                    spawnr = objectspawn[i][0] + "(" + objectspawn[i][1] + ")";
-                else spawnr = objectspawn[i][0] + objectspawn[i][1];
+                if (objectspawn[i][0] == "√") {
+                    if (stod(objectspawn[i][1]) < 0)
+                        spawnr = "⁻" + superscriptnum[stoi(objectspawn[i][1]) * (-1)] + "√";
+                    else spawnr = superscriptnum[stoi(objectspawn[i][1])] + "√";
+                } else {
+                    if (stod(objectspawn[i][1]) < 0) spawnr = objectspawn[i][0] + "(" + objectspawn[i][1] + ")";
+                    else spawnr = objectspawn[i][0] + objectspawn[i][1];
+                }
                 objectspawnbounds[i] = {
                     (float)posobject[i][0], (float)posobject[i][1],
                     (float)MeasureText(spawnr.c_str(), gamefontSize),
-                    (float)gamefontSize};
-                if (CheckCollisionPointRec(mousePos, objectspawnbounds[i]) &&
-                    IsMouseButtonDown(MOUSE_LEFT_BUTTON)) { // Drag
+                    (float)gamefontSize}; // Buggy
+                if (CheckCollisionPointRec(mousePos, objectspawnbounds[i]) && IsMouseButtonDown(MOUSE_LEFT_BUTTON)) { // Drag
                     posobject[i][0] = mousePos.x - ((float)MeasureText(spawnr.c_str(), gamefontSize) / 2);
                     posobject[i][1] = mousePos.y - ((float)gamefontSize / 2);
                 }
@@ -392,10 +445,19 @@ int main() {
             if (objectspawn.size() != 0)
                 for (int i = 0; i < objectspawn.size(); i++) {
                     std::string spawn;
-                    if (stoi(objectspawn[i][1]) < 0) spawn = objectspawn[i][0] + "(" + objectspawn[i][1] + ")";
-                    else spawn = objectspawn[i][0] + objectspawn[i][1];
+                    if (objectspawn[i][0] == "√") {
+                        if (stod(objectspawn[i][1]) < 0) spawn = "⁻" + superscriptnum[stoi(objectspawn[i][1]) * (-1)] + "√";
+                        else spawn = superscriptnum[stoi(objectspawn[i][1])] + "√";
+                    } else {
+                        if (stod(objectspawn[i][1]) < 0) spawn = objectspawn[i][0] + "(" + objectspawn[i][1] + ")";
+                        else spawn = objectspawn[i][0] + objectspawn[i][1];
+                    }
                     Vector2 spawnpos = {posobject[i][0], posobject[i][1]};
-                    DrawTextEx(font3, spawn.c_str(), spawnpos, gamefontSize, 2, BLACK);
+                    if (CheckCollisionPointRec(mousePos, objectspawnbounds[i])) {
+                        DrawTextEx(font3, spawn.c_str(), spawnpos, gamefontSize, 2, MAROON);
+                    } else {
+                        DrawTextEx(font3, spawn.c_str(), spawnpos, gamefontSize, 2, BLACK);
+                    }
                 }
             DrawTextureEx(trashbin, trashpos, 0, 0.275, WHITE);
         } else {
